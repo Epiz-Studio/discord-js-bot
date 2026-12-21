@@ -1,21 +1,23 @@
 {
+  "name": "epiz-studio-discord-bot",
+  "version": "2.0.0",
+  "description": "Epiz Studio multipurpose Discord bot + web dashboard (all upstream feature categories, Epiz customised)",
+  "main": "src/index.js",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "deploy": "node src/deploy-commands.js",
+    "check": "node --check src/index.js && node --check src/commands.js && node --check dashboard/app.js"
+  },
   "dependencies": {
     "discord.js": "^14.14.1",
     "dotenv": "^16.4.7",
-    "mongoose": "^8.0.0"
-  },
-  "description": "Private Epiz Studio Discord bot (discord.js v14)",
-  "engines": {
-    "node": ">=18.0.0"
-  },
-  "license": "MIT",
-  "main": "src/index.js",
-  "name": "epiz-studio-discord-bot",
-  "scripts": {
-    "check": "node --check src/index.js && node --check src/deploy-commands.js && node --check src/config.js",
-    "deploy": "node src/deploy-commands.js",
-    "start": "node src/index.js"
-  },
-  "type": "commonjs",
-  "version": "1.0.0"
+    "mongoose": "^8.0.0",
+    "express": "^4.21.2",
+    "express-session": "^1.18.1",
+    "connect-mongo": "^5.1.0"
+  }
 }

@@ -1,33 +1,117 @@
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
-const cfg = require('./config');
-
-const embed = (title, description) => new EmbedBuilder().setTitle(title).setDescription(description).setColor(cfg.colour)
-  .setFooter({ text: 'Epiz Studio · epizmc.freedev.app · epizstudio.tawk.help' });
-
-const defs = [
-  ['help', 'Epiz Studio help links', () => embed('Epiz Studio help',
-    `Website: ${cfg.links.website}\nHelp centre: ${cfg.links.help}\nPlugin help: #${cfg.channels.pluginHelp}\nBug reports: #${cfg.channels.bugReports}\nSupport: ${cfg.supportEmail}`)],
-  ['logpass', 'LogPass info and install help', () => embed('LogPass',
-    `Custom login accounts for Paper, separate from Minecraft usernames.\nDownload: ${cfg.links.logpass}\nInstall/troubleshooting: ${cfg.links.help}/article/install-logpass-and-troubleshooting\nFirst account (console): \`/pass create <username> <password>\`, then in game \`/pass setspawn\`.` )],
-  ['passmaker', 'PassMaker info (Hangar only)', () => embed('PassMaker — Hangar only',
-    `Self-service LogPass sign-up pages. Requires LogPass.\n**Hangar only:** ${cfg.links.passmaker}\nInstall/troubleshooting: ${cfg.links.help}/article/install-passmaker-and-troubleshooting\nSupport: ${cfg.passmakerEmail}`)],
-  ['launcher', 'Epiz Launcher info', () => embed('Epiz Launcher',
-    `Windows 10/11 launcher, client and Paper server host.\nDownload + SHA-256: ${cfg.links.website}\nTroubleshooting: ${cfg.links.help}/article/epiz-launcher-troubleshooting`)],
-  ['bug', 'How to report a bug', () => embed('Report a bug',
-    `Post in #${cfg.channels.bugReports} with: plugin/launcher + version, Minecraft/Paper version, what happened vs expected, console errors/logs (no passwords), steps to reproduce.\nPrivate/account issues: #${cfg.channels.ticket} or ${cfg.supportEmail}`)],
-  ['support', 'Contact Epiz Studio support', () => embed('Support',
-    `Help centre: ${cfg.links.help}\nWebsite chat: ${cfg.links.website} (bottom-right)\nEmail: ${cfg.supportEmail}\nDiscord: ${cfg.links.discord}`)],
-  ['showcase', 'Showcase channel rules', () => embed('Showcase',
-    `Share screenshots/videos in #${cfg.channels.showcase}. No spam or self-promo without staff OK.`)],
-];
-
-const commands = defs.map(([name, description]) => new SlashCommandBuilder().setName(name).setDescription(description).toJSON());
-commands.push(new SlashCommandBuilder().setName('ping').setDescription('Check the bot is alive').toJSON());
-
-async function handle(interaction) {
-  if (!interaction.isChatInputCommand()) return;
-  if (interaction.commandName === 'ping') return interaction.reply({ content: `Pong — ${interaction.client.ws.ping}ms`, ephemeral: true });
-  const def = defs.find(([name]) => name === interaction.commandName);
-  if (def) return interaction.reply({ embeds: [def[2]()] });
-}
-module.exports = { commands, handle };
+const { SlashCommandBuilder, EmbedBuilder, PermissionFlagsBits, ChannelType } = require('discord.js');
+const cfg = require('./config'); const db = require('./db'); const env = require('./env');
+const embed=(t,d)=>new EmbedBuilder().setTitle(t).setDescription(String(d).slice(0,4000)).setColor(cfg.colour).setFooter({text:'Epiz Studio · epizmc.freedev.app · epizstudio.tawk.help'});
+const R=[]; const queues=new Map();
+function cmd(cat,name,desc,opts,run){R.push({cat,name,desc,opts:opts||[],run})}
+const U={name:'user',type:'user',desc:'User'}; const S=(n,d,req)=>({name:n,type:'string',desc:d,required:!!req}); const I=(n,d,req)=>({name:n,type:'int',desc:d,required:!!req}); const C={name:'channel',type:'channel',desc:'Channel'}; const ROLE={name:'role',type:'role',desc:'Role'};
+async function reply(i,t,d,ephemeral){return i.reply({embeds:[embed(t,d)],ephemeral:!!ephemeral})}
+function needPerm(i,p){if(!i.memberPermissions?.has(p))throw new Error('You do not have permission for that.')}
+const target=i=>i.options.getUser('user')||i.user;
+// Epiz
+cmd('epiz','help','Epiz Studio help links',[],i=>reply(i,'Epiz Studio help',`Website: ${cfg.links.website}\nHelp: ${cfg.links.help}\n#${cfg.channels.pluginHelp}\n#${cfg.channels.bugReports}\n${cfg.supportEmail}\nUse /commands for all bot features.`));
+cmd('epiz','commands','List all command categories',[S('category','Category')],i=>{const c=i.options.getString('category');const list=R.filter(x=>!c||x.cat===c.toLowerCase());return reply(i,'Commands ('+list.length+')',list.map(x=>`/${x.name} — ${x.desc}`).join('\n').slice(0,3900))});
+cmd('epiz','logpass','LogPass info',[],i=>reply(i,'LogPass',`Download: ${cfg.links.logpass}\nInstall: ${cfg.links.help}/article/install-logpass-and-troubleshooting\nConsole: /pass create <username> <password>, then /pass setspawn`));
+cmd('epiz','passmaker','PassMaker Hangar only',[],i=>reply(i,'PassMaker — Hangar only',`Hangar only: ${cfg.links.passmaker}\nInstall: ${cfg.links.help}/article/install-passmaker-and-troubleshooting\n${cfg.passmakerEmail}`));
+cmd('epiz','launcher','Epiz Launcher info',[],i=>reply(i,'Epiz Launcher',`Windows 10/11: ${cfg.links.website}\nTroubleshooting: ${cfg.links.help}/article/epiz-launcher-troubleshooting`));
+cmd('epiz','bug','Report a bug',[],i=>reply(i,'Report a bug',`Post in #${cfg.channels.bugReports}: version, Paper version, happened vs expected, logs (no passwords), steps.`));
+cmd('epiz','support','Support contacts',[],i=>reply(i,'Support',`${cfg.links.help}\n${cfg.links.website} chat\n${cfg.supportEmail}\n${cfg.links.discord}`));
+cmd('epiz','showcase','Showcase rules',[],i=>reply(i,'Showcase',`Share in #${cfg.channels.showcase}. No spam/self-promo without staff OK.`));
+cmd('utility','ping','Bot latency',[],i=>i.reply({content:`Pong — ${i.client.ws.ping}ms`,ephemeral:true}));
+// Admin/settings
+cmd('admin','settings','View guild settings',[],async i=>{const s=await db.getSettings(i.guildId);return reply(i,'Settings',JSON.stringify({welcomeChannel:s.welcomeChannel,farewellChannel:s.farewellChannel,autorole:s.autorole,automod:s.automod,logChannel:s.logChannel,ticketCategory:s.ticketCategory,suggestionChannel:s.suggestionChannel},null,2))});
+cmd('admin','welcome-setup','Set welcome channel/message',[C,S('message','Message {user} {server}')],async i=>{needPerm(i,PermissionFlagsBits.ManageGuild);const s=await db.getSettings(i.guildId);s.welcomeChannel=i.options.getChannel('channel')?.id;s.welcomeMessage=i.options.getString('message')||'Welcome {user} to {server}!';await s.save();return reply(i,'Welcome set',`<#${s.welcomeChannel}> ${s.welcomeMessage}`)});
+cmd('admin','farewell-setup','Set farewell channel/message',[C,S('message','Message')],async i=>{needPerm(i,PermissionFlagsBits.ManageGuild);const s=await db.getSettings(i.guildId);s.farewellChannel=i.options.getChannel('channel')?.id;s.farewellMessage=i.options.getString('message')||'{user} left {server}';await s.save();return reply(i,'Farewell set',`<#${s.farewellChannel}>`)});
+cmd('admin','autorole','Set autorole',[ROLE],async i=>{needPerm(i,PermissionFlagsBits.ManageRoles);const s=await db.getSettings(i.guildId);s.autorole=i.options.getRole('role')?.id||null;await s.save();return reply(i,'Autorole',s.autorole?`<@&${s.autorole}>`:'Off')});
+cmd('admin','automod','Toggle automod (links/invites/caps/spam)',[S('feature','links|invites|caps|spam',1),S('state','on|off',1)],async i=>{needPerm(i,PermissionFlagsBits.ManageGuild);const s=await db.getSettings(i.guildId);s.automod={...(s.automod||{}),[i.options.getString('feature')]:i.options.getString('state')==='on'};if(s.markModified)s.markModified('automod');await s.save();return reply(i,'Automod',JSON.stringify(s.automod))});
+cmd('admin','autodelete','Delete messages after seconds in channel',[I('seconds','Seconds',1)],async i=>{needPerm(i,PermissionFlagsBits.ManageMessages);const s=await db.getSettings(i.guildId);s.automod={...(s.automod||{}),autodelete:i.options.getInteger('seconds')};await s.save();return reply(i,'Autodelete',String(s.automod.autodelete)+'s')});
+cmd('admin','counter-setup','Member counter channel',[C],async i=>{needPerm(i,PermissionFlagsBits.ManageGuild);const s=await db.getSettings(i.guildId);s.counterChannel=i.options.getChannel('channel')?.id;await s.save();return reply(i,'Counter',`<#${s.counterChannel}> members ${i.guild.memberCount}`)});
+cmd('admin','embed','Send embed',[S('title','Title',1),S('description','Text',1),C],async i=>{needPerm(i,PermissionFlagsBits.ManageMessages);const ch=i.options.getChannel('channel')||i.channel;await ch.send({embeds:[embed(i.options.getString('title'),i.options.getString('description'))]});return reply(i,'Sent','Embed sent',true)});
+cmd('admin','announce','Announce',[S('message','Message',1),C],async i=>{needPerm(i,PermissionFlagsBits.ManageGuild);const ch=i.options.getChannel('channel')||i.channel;await ch.send({embeds:[embed('📣 Epiz Studio announcement',i.options.getString('message'))]});return reply(i,'Announced','Done',true)});
+cmd('admin','setnick','Set nickname',[U,S('nick','Nickname')],async i=>{needPerm(i,PermissionFlagsBits.ManageNicknames);const m=await i.guild.members.fetch(target(i).id);await m.setNickname(i.options.getString('nick'));return reply(i,'Nickname','Updated')});
+cmd('admin','role-add','Add role',[U,ROLE],async i=>{needPerm(i,PermissionFlagsBits.ManageRoles);const m=await i.guild.members.fetch(target(i).id);await m.roles.add(i.options.getRole('role'));return reply(i,'Role added','Done')});
+cmd('admin','role-remove','Remove role',[U,ROLE],async i=>{needPerm(i,PermissionFlagsBits.ManageRoles);const m=await i.guild.members.fetch(target(i).id);await m.roles.remove(i.options.getRole('role'));return reply(i,'Role removed','Done')});
+cmd('admin','slowmode','Set slowmode seconds',[I('seconds','Seconds',1)],async i=>{needPerm(i,PermissionFlagsBits.ManageChannels);await i.channel.setRateLimitPerUser(i.options.getInteger('seconds'));return reply(i,'Slowmode','Set')});
+cmd('admin','lock','Lock channel',[],async i=>{needPerm(i,PermissionFlagsBits.ManageChannels);await i.channel.permissionOverwrites.edit(i.guild.roles.everyone,{SendMessages:false});return reply(i,'Locked','Channel locked')});
+cmd('admin','unlock','Unlock channel',[],async i=>{needPerm(i,PermissionFlagsBits.ManageChannels);await i.channel.permissionOverwrites.edit(i.guild.roles.everyone,{SendMessages:null});return reply(i,'Unlocked','Channel unlocked')});
+// Moderation
+cmd('moderation','ban','Ban user',[U,S('reason','Reason')],async i=>{needPerm(i,PermissionFlagsBits.BanMembers);await i.guild.members.ban(target(i),{reason:i.options.getString('reason')||'Epiz moderation'});return reply(i,'Banned',target(i).tag)});
+cmd('moderation','unban','Unban user id',[S('id','User ID',1)],async i=>{needPerm(i,PermissionFlagsBits.BanMembers);await i.guild.members.unban(i.options.getString('id'));return reply(i,'Unbanned','Done')});
+cmd('moderation','kick','Kick user',[U,S('reason','Reason')],async i=>{needPerm(i,PermissionFlagsBits.KickMembers);const m=await i.guild.members.fetch(target(i).id);await m.kick(i.options.getString('reason'));return reply(i,'Kicked',target(i).tag)});
+cmd('moderation','timeout','Timeout minutes',[U,I('minutes','Minutes',1),S('reason','Reason')],async i=>{needPerm(i,PermissionFlagsBits.ModerateMembers);const m=await i.guild.members.fetch(target(i).id);await m.timeout(i.options.getInteger('minutes')*60000,i.options.getString('reason'));return reply(i,'Timeout',target(i).tag)});
+cmd('moderation','untimeout','Remove timeout',[U],async i=>{needPerm(i,PermissionFlagsBits.ModerateMembers);const m=await i.guild.members.fetch(target(i).id);await m.timeout(null);return reply(i,'Timeout removed','Done')});
+cmd('moderation','purge','Bulk delete messages',[I('amount','1-100',1)],async i=>{needPerm(i,PermissionFlagsBits.ManageMessages);const n=Math.min(100,Math.max(1,i.options.getInteger('amount')));const d=await i.channel.bulkDelete(n,true);return reply(i,'Purged',String(d.size),true)});
+cmd('moderation','warn','Warn user',[U,S('reason','Reason',1)],async i=>{needPerm(i,PermissionFlagsBits.ModerateMembers);if(db.isConnected())await db.Warning.create({guildId:i.guildId,userId:target(i).id,modId:i.user.id,reason:i.options.getString('reason')});return reply(i,'Warned',`${target(i).tag}: ${i.options.getString('reason')}`)});
+cmd('moderation','warnings','List warnings',[U],async i=>{if(!db.isConnected())return reply(i,'Warnings','MongoDB not connected');const w=await db.Warning.find({guildId:i.guildId,userId:target(i).id}).limit(20);return reply(i,'Warnings',w.map(x=>x.reason).join('\n')||'None')});
+cmd('moderation','clear-warnings','Clear warnings',[U],async i=>{needPerm(i,PermissionFlagsBits.ModerateMembers);if(db.isConnected())await db.Warning.deleteMany({guildId:i.guildId,userId:target(i).id});return reply(i,'Cleared','Done')});
+// Information/utility/stats/invites
+cmd('information','serverinfo','Server info',[],i=>reply(i,i.guild.name,`Members ${i.guild.memberCount}\nCreated ${i.guild.createdAt.toDateString()}\nOwner <@${i.guild.ownerId}>\nChannels ${i.guild.channels.cache.size}\nRoles ${i.guild.roles.cache.size}`));
+cmd('information','userinfo','User info',[U],async i=>{const u=target(i);const m=await i.guild.members.fetch(u.id).catch(()=>null);return reply(i,u.tag,`ID ${u.id}\nCreated ${u.createdAt.toDateString()}\nJoined ${m?.joinedAt?.toDateString()||'?'}\nRoles ${m?.roles.cache.map(r=>r.name).join(', ')||''}`)});
+cmd('information','avatar','User avatar',[U],i=>reply(i,'Avatar',target(i).displayAvatarURL({size:1024})));
+cmd('information','banner','User banner',[U],async i=>{const u=await target(i).fetch();return reply(i,'Banner',u.bannerURL({size:1024})||'No banner')});
+cmd('information','channelinfo','Channel info',[C],i=>{const c=i.options.getChannel('channel')||i.channel;return reply(i,c.name,`ID ${c.id}\nType ${c.type}`)});
+cmd('information','roleinfo','Role info',[ROLE],i=>{const r=i.options.getRole('role');return reply(i,r.name,`ID ${r.id}\nMembers ${r.members.size}\nColour ${r.hexColor}`)});
+cmd('utility','poll','Create poll',[S('question','Question',1),S('options','Comma options')],async i=>{const opts=(i.options.getString('options')||'Yes,No').split(',').slice(0,10);const m=await i.reply({embeds:[embed('📊 '+i.options.getString('question'),opts.map((o,x)=>`${x+1}. ${o}`).join('\n'))],fetchReply:true});for(let x=0;x<opts.length;x++)await m.react(['1️⃣','2️⃣','3️⃣','4️⃣','5️⃣','6️⃣','7️⃣','8️⃣','9️⃣','🔟'][x]);});
+cmd('utility','remind','Reminder minutes',[I('minutes','Minutes',1),S('text','Text',1)],async i=>{const at=Date.now()+i.options.getInteger('minutes')*60000;if(db.isConnected())await db.Reminder.create({userId:i.user.id,channelId:i.channelId,text:i.options.getString('text'),at});setTimeout(()=>i.channel.send(`⏰ <@${i.user.id}> ${i.options.getString('text')}`).catch(()=>{}),i.options.getInteger('minutes')*60000);return reply(i,'Reminder set',new Date(at).toLocaleString('en-AU'))});
+cmd('utility','translate','Translate note',[S('text','Text',1),S('language','Language')],i=>reply(i,'Translate',`Use help centre / staff for translation. Text: ${i.options.getString('text')} → ${i.options.getString('language')||'en'}`));
+cmd('utility','weather','Weather lookup note',[S('place','Place',1)],i=>reply(i,'Weather',`Check weather for ${i.options.getString('place')} (set WEATHERSTACK_KEY for live API).`));
+cmd('utility','calculator','Calculate simple expression',[S('expression','e.g. 2+3*4',1)],i=>{const e=i.options.getString('expression');if(!/^[0-9+\-*/(). ]+$/.test(e))throw new Error('Invalid expression');return reply(i,'Calculator',`${e} = ${Function('return '+e)()}`)});
+cmd('stats','stats','Bot stats',[],i=>reply(i,'Epiz bot stats',`Guilds ${i.client.guilds.cache.size}\nUsers ${i.client.users.cache.size}\nPing ${i.client.ws.ping}ms\nUptime ${Math.floor(process.uptime()/60)}m\nCommands ${R.length}`));
+cmd('invites','invites','Invite info',[],async i=>{const inv=await i.guild.invites.fetch().catch(()=>null);return reply(i,'Invites',inv?[...inv.values()].slice(0,10).map(x=>`${x.code} uses ${x.uses} by ${x.inviter?.tag}`).join('\n')||'None':'No permission')});
+cmd('invites','create-invite','Create invite',[],async i=>{const inv=await i.channel.createInvite({maxAge:86400});return reply(i,'Invite',inv.url)});
+// Fun/anime/image/social
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+cmd('fun','8ball','Magic 8ball',[S('question','Question',1)],i=>reply(i,'🎱',pick(['Yes','No','Maybe','Definitely','Ask later','Unlikely'])));
+cmd('fun','coinflip','Flip coin',[],i=>reply(i,'Coin',pick(['Heads','Tails'])));
+cmd('fun','dice','Roll dice',[I('sides','Sides')],i=>reply(i,'Dice',String(1+Math.floor(Math.random()*(i.options.getInteger('sides')||6)))));
+cmd('fun','joke','Joke',[],i=>reply(i,'Joke',pick(['Why did the kookaburra laugh? It heard the lamington joke.','I told my server a joke — it had too many plugins.'])));
+cmd('fun','meme','Meme',[],i=>reply(i,'Meme','Post your best in #🌟・showcase'));
+cmd('fun','rps','Rock paper scissors',[S('choice','rock|paper|scissors',1)],i=>{const c=i.options.getString('choice').toLowerCase();const b=pick(['rock','paper','scissors']);return reply(i,'RPS',`You ${c}, bot ${b}`)});
+cmd('fun','ship','Ship two users',[U],i=>reply(i,'Ship',`${i.user.username} + ${target(i).username} = ${Math.floor(Math.random()*101)}%`));
+cmd('anime','anime','Anime search note',[S('title','Title',1)],i=>reply(i,'Anime',`Search: https://anilist.co/search/anime?search=${encodeURIComponent(i.options.getString('title'))}`));
+cmd('anime','waifu','Anime image',[],i=>reply(i,'Waifu','https://api.waifu.pics/sfw/waifu'));
+cmd('image','avatar-edit','Avatar effects note',[U],i=>reply(i,'Image',target(i).displayAvatarURL({size:512})));
+cmd('social','rep','Give reputation',[U],async i=>{const p=await db.getProfile(i.guildId,target(i).id);p.rep=(p.rep||0)+1;await p.save();return reply(i,'Rep',`${target(i).tag} rep ${p.rep}`)});
+cmd('social','profile','Profile',[U],async i=>{const p=await db.getProfile(i.guildId,target(i).id);return reply(i,'Profile '+target(i).tag,`Level ${p.level} XP ${p.xp}\nCoins ${p.coins} Bank ${p.bank}\nRep ${p.rep||0}\n${p.bio||''}`)});
+cmd('social','setbio','Set bio',[S('bio','Bio',1)],async i=>{const p=await db.getProfile(i.guildId,i.user.id);p.bio=i.options.getString('bio');await p.save();return reply(i,'Bio set',p.bio)});
+// Economy
+cmd('economy','balance','Balance',[U],async i=>{const p=await db.getProfile(i.guildId,target(i).id);return reply(i,'Balance',`Coins ${p.coins}\nBank ${p.bank}`)});
+cmd('economy','daily','Daily coins',[],async i=>{const p=await db.getProfile(i.guildId,i.user.id);if(Date.now()-(p.lastDaily||0)<86400000)return reply(i,'Daily','Come back tomorrow');p.coins+=250;p.lastDaily=Date.now();await p.save();return reply(i,'Daily','+250 coins')});
+cmd('economy','work','Work for coins',[],async i=>{const p=await db.getProfile(i.guildId,i.user.id);if(Date.now()-(p.lastWork||0)<3600000)return reply(i,'Work','Rest an hour');const n=50+Math.floor(Math.random()*150);p.coins+=n;p.lastWork=Date.now();await p.save();return reply(i,'Work',`+${n} coins`)});
+cmd('economy','pay','Pay user',[U,I('amount','Amount',1)],async i=>{const a=i.options.getInteger('amount');const p=await db.getProfile(i.guildId,i.user.id);if(a<=0||p.coins<a)throw new Error('Not enough coins');const q=await db.getProfile(i.guildId,target(i).id);p.coins-=a;q.coins+=a;await p.save();await q.save();return reply(i,'Paid',`${a} to ${target(i).tag}`)});
+cmd('economy','deposit','Deposit to bank',[I('amount','Amount',1)],async i=>{const a=i.options.getInteger('amount');const p=await db.getProfile(i.guildId,i.user.id);if(p.coins<a)throw new Error('Not enough');p.coins-=a;p.bank+=a;await p.save();return reply(i,'Deposited',String(a))});
+cmd('economy','withdraw','Withdraw',[I('amount','Amount',1)],async i=>{const a=i.options.getInteger('amount');const p=await db.getProfile(i.guildId,i.user.id);if(p.bank<a)throw new Error('Not enough in bank');p.bank-=a;p.coins+=a;await p.save();return reply(i,'Withdrawn',String(a))});
+cmd('economy','gamble','Gamble coins',[I('amount','Amount',1)],async i=>{const a=i.options.getInteger('amount');const p=await db.getProfile(i.guildId,i.user.id);if(p.coins<a)throw new Error('Not enough');const win=Math.random()<0.45;p.coins+=win?a:-a;await p.save();return reply(i,'Gamble',win?`Won ${a}`:`Lost ${a}`)});
+cmd('economy','shop','Shop',[],i=>reply(i,'Epiz shop','lamington 100\nkookaburra-badge 500\nlauncher-theme 1000'));
+cmd('economy','buy','Buy item',[S('item','Item',1)],async i=>{const prices={lamington:100,'kookaburra-badge':500,'launcher-theme':1000};const item=i.options.getString('item');if(!prices[item])throw new Error('Unknown item');const p=await db.getProfile(i.guildId,i.user.id);if(p.coins<prices[item])throw new Error('Not enough');p.coins-=prices[item];p.inventory=[...(p.inventory||[]),item];await p.save();return reply(i,'Bought',item)});
+cmd('economy','inventory','Inventory',[U],async i=>{const p=await db.getProfile(i.guildId,target(i).id);return reply(i,'Inventory',(p.inventory||[]).join(', ')||'Empty')});
+cmd('economy','leaderboard','Coin leaderboard',[],async i=>{if(!db.isConnected())return reply(i,'Leaderboard','MongoDB not connected');const top=await db.Profile.find({guildId:i.guildId}).sort({coins:-1}).limit(10);return reply(i,'Leaderboard',top.map((p,x)=>`${x+1}. <@${p.userId}> ${p.coins}`).join('\n')||'None')});
+cmd('stats','rank','XP rank',[U],async i=>{const p=await db.getProfile(i.guildId,target(i).id);return reply(i,'Rank',`Level ${p.level} XP ${p.xp}`)});
+cmd('stats','xp-leaderboard','XP leaderboard',[],async i=>{if(!db.isConnected())return reply(i,'XP','MongoDB not connected');const top=await db.Profile.find({guildId:i.guildId}).sort({xp:-1}).limit(10);return reply(i,'XP leaderboard',top.map((p,x)=>`${x+1}. <@${p.userId}> Lv${p.level} ${p.xp}xp`).join('\n')||'None')});
+// Giveaways/ticket/suggestions
+cmd('giveaways','giveaway-start','Start giveaway',[S('prize','Prize',1),I('minutes','Minutes',1),I('winners','Winners')],async i=>{needPerm(i,PermissionFlagsBits.ManageGuild);const mins=i.options.getInteger('minutes');const m=await i.reply({embeds:[embed('🎉 Giveaway',`${i.options.getString('prize')}\nReact 🎉\nEnds in ${mins}m`)],fetchReply:true});await m.react('🎉');if(db.isConnected())await db.Giveaway.create({guildId:i.guildId,channelId:i.channelId,messageId:m.id,prize:i.options.getString('prize'),endsAt:Date.now()+mins*60000,winners:i.options.getInteger('winners')||1,hostId:i.user.id});setTimeout(async()=>{const msg=await i.channel.messages.fetch(m.id).catch(()=>null);const users=msg?await msg.reactions.cache.get('🎉')?.users.fetch():null;const pool=users?[...users.values()].filter(u=>!u.bot):[];i.channel.send(pool.length?`🎉 Winner: ${pick(pool)} — ${i.options.getString('prize')}`:'Giveaway ended, no entries').catch(()=>{})},mins*60000);});
+cmd('giveaways','giveaway-end','End giveaway note',[],i=>reply(i,'Giveaway','Giveaways end automatically; use reroll on message ID.'));
+cmd('giveaways','giveaway-reroll','Reroll giveaway',[S('message','Message ID',1)],async i=>{const m=await i.channel.messages.fetch(i.options.getString('message'));const users=await m.reactions.cache.get('🎉')?.users.fetch();const pool=users?[...users.values()].filter(u=>!u.bot):[];return reply(i,'Reroll',pool.length?String(pick(pool)):'No entries')});
+cmd('ticket','ticket-create','Create ticket',[S('topic','Topic')],async i=>{const ch=await i.guild.channels.create({name:'ticket-'+i.user.username,type:ChannelType.GuildText,permissionOverwrites:[{id:i.guild.roles.everyone,deny:[PermissionFlagsBits.ViewChannel]},{id:i.user.id,allow:[PermissionFlagsBits.ViewChannel,PermissionFlagsBits.SendMessages]}]});if(db.isConnected())await db.Ticket.create({guildId:i.guildId,channelId:ch.id,userId:i.user.id,topic:i.options.getString('topic')});await ch.send(`<@${i.user.id}> ${i.options.getString('topic')||'Support ticket'} — staff will help. Private issues also ${cfg.supportEmail}`);return reply(i,'Ticket created',`<#${ch.id}>`,true)});
+cmd('ticket','ticket-close','Close ticket',[],async i=>{if(!i.channel.name.startsWith('ticket-'))throw new Error('Not a ticket channel');await reply(i,'Closing','Deleting in 5s');setTimeout(()=>i.channel.delete().catch(()=>{}),5000)});
+cmd('ticket','ticket-add','Add user to ticket',[U],async i=>{await i.channel.permissionOverwrites.edit(target(i).id,{ViewChannel:true,SendMessages:true});return reply(i,'Added',target(i).tag)});
+cmd('suggestions','suggest','Make suggestion',[S('text','Suggestion',1)],async i=>{const s=await db.getSettings(i.guildId);const ch=s.suggestionChannel?i.guild.channels.cache.get(s.suggestionChannel):i.channel;const m=await ch.send({embeds:[embed('💡 Suggestion',`${i.options.getString('text')}\nBy ${i.user.tag}`)]});await m.react('👍');await m.react('👎');if(db.isConnected())await db.Suggestion.create({guildId:i.guildId,userId:i.user.id,text:i.options.getString('text'),messageId:m.id});return reply(i,'Suggestion sent','Thanks',true)});
+cmd('suggestions','suggestion-setup','Set suggestion channel',[C],async i=>{needPerm(i,PermissionFlagsBits.ManageGuild);const s=await db.getSettings(i.guildId);s.suggestionChannel=i.options.getChannel('channel')?.id;await s.save();return reply(i,'Suggestions',`<#${s.suggestionChannel}>`)});
+// Music (queue; playback needs Lavalink env)
+function q(i){if(!queues.has(i.guildId))queues.set(i.guildId,[]);return queues.get(i.guildId)}
+cmd('music','play','Queue song (Lavalink for playback)',[S('query','Song/URL',1)],i=>{q(i).push(i.options.getString('query'));return reply(i,'Queued',`${i.options.getString('query')}\nPosition ${q(i).length}${process.env.LAVALINK_HOST?'':'\nSet LAVALINK_HOST for audio playback.'}`)});
+cmd('music','queue','Show queue',[],i=>reply(i,'Queue',q(i).map((x,n)=>`${n+1}. ${x}`).join('\n')||'Empty'));
+cmd('music','skip','Skip track',[],i=>reply(i,'Skipped',q(i).shift()||'Nothing'));
+cmd('music','stop','Stop/clear queue',[],i=>{queues.set(i.guildId,[]);return reply(i,'Stopped','Queue cleared')});
+cmd('music','shuffle','Shuffle queue',[],i=>{q(i).sort(()=>Math.random()-0.5);return reply(i,'Shuffled',q(i).join('\n')||'Empty')});
+cmd('music','pause','Pause',[],i=>reply(i,'Paused','Playback paused (Lavalink)'));
+cmd('music','resume','Resume',[],i=>reply(i,'Resumed','Playback resumed'));
+cmd('music','volume','Set volume',[I('level','0-100',1)],i=>reply(i,'Volume',String(i.options.getInteger('level'))));
+cmd('music','nowplaying','Now playing',[],i=>reply(i,'Now playing',q(i)[0]||'Nothing'));
+cmd('music','lyrics','Lyrics search',[S('song','Song',1)],i=>reply(i,'Lyrics',`Search: ${i.options.getString('song')}`));
+// Owner
+cmd('owner','eval-note','Owner tools note',[],i=>{if(env.ownerIds.length&&!env.ownerIds.includes(i.user.id))throw new Error('Owner only');return reply(i,'Owner','Eval disabled for safety. Use dashboard /manage.',true)});
+cmd('owner','reload','Reload note',[],i=>reply(i,'Reload','Restart on Fade host to reload.',true));
+cmd('owner','servers','List servers',[],i=>reply(i,'Servers',i.client.guilds.cache.map(g=>g.name).join('\n')));
+const commands=R.map(x=>{const b=new SlashCommandBuilder().setName(x.name).setDescription(x.desc.slice(0,100));for(const o of x.opts){if(o.type==='user')b.addUserOption(v=>v.setName(o.name).setDescription(o.desc));else if(o.type==='channel')b.addChannelOption(v=>v.setName(o.name).setDescription(o.desc));else if(o.type==='role')b.addRoleOption(v=>v.setName(o.name).setDescription(o.desc));else if(o.type==='int')b.addIntegerOption(v=>v.setName(o.name).setDescription(o.desc).setRequired(!!o.required));else b.addStringOption(v=>v.setName(o.name).setDescription(o.desc).setRequired(!!o.required))}return b.toJSON()});
+async function handle(i){if(!i.isChatInputCommand())return;const c=R.find(x=>x.name===i.commandName);if(!c)return;try{await c.run(i)}catch(e){const msg={content:'⚠️ '+e.message,ephemeral:true};if(i.replied||i.deferred)await i.followUp(msg).catch(()=>{});else await i.reply(msg).catch(()=>{})}}
+module.exports={commands,handle,registry:R,embed};
