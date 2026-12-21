@@ -1,15 +1,17 @@
 const { getSettings } = require("@schemas/Guild");
+const { Model: TicketTranscript } = require("@schemas/TicketTranscript");
+const { StaffOnly, EPIZ_GUILD_ID } = require("../auth/StaffOnly");
 
 const express = require("express"),
   utils = require("../utils"),
   CheckAuth = require("../auth/CheckAuth"),
   router = express.Router();
 
-router.get("/:serverID", CheckAuth, async (req, res) => {
+router.get("/:serverID", StaffOnly, async (req, res) => {
   res.redirect(`/manage/${req.params.serverID}/basic`);
 });
 
-router.get("/:serverID/basic", CheckAuth, async (req, res) => {
+router.get("/:serverID/basic", StaffOnly, async (req, res) => {
   // Check if the user has the permissions to edit this guild
   const guild = req.client.guilds.cache.get(req.params.serverID);
   if (
@@ -34,7 +36,7 @@ router.get("/:serverID/basic", CheckAuth, async (req, res) => {
   });
 });
 
-router.get("/:serverID/greeting", CheckAuth, async (req, res) => {
+router.get("/:serverID/greeting", StaffOnly, async (req, res) => {
   // Check if the user has the permissions to edit this guild
   const guild = req.client.guilds.cache.get(req.params.serverID);
   if (
@@ -59,7 +61,7 @@ router.get("/:serverID/greeting", CheckAuth, async (req, res) => {
   });
 });
 
-router.post("/:serverID/basic", CheckAuth, async (req, res) => {
+router.post("/:serverID/basic", StaffOnly, async (req, res) => {
   // Check if the user has the permissions to edit this guild
   const guild = req.client.guilds.cache.get(req.params.serverID);
   if (
@@ -194,7 +196,7 @@ router.post("/:serverID/basic", CheckAuth, async (req, res) => {
   res.redirect(303, `/manage/${guild.id}/basic`);
 });
 
-router.post("/:serverID/greeting", CheckAuth, async (req, res) => {
+router.post("/:serverID/greeting", StaffOnly, async (req, res) => {
   // Check if the user has the permissions to edit this guild
   const guild = req.client.guilds.cache.get(req.params.serverID);
   if (
@@ -344,6 +346,11 @@ router.post("/:serverID/greeting", CheckAuth, async (req, res) => {
 
 const FEATURES = ["ADMIN","ANIME","AUTOMOD","ECONOMY","FUN","GIVEAWAYS","IMAGE","INFORMATION","INVITE","MODERATION","MUSIC","SOCIAL","STATS","SUGGESTIONS","TICKET","UTILITY","EPIZ"];
 async function guard(req,res){ const guild=req.client.guilds.cache.get(req.params.serverID); if(!guild||!req.userInfos.displayedGuilds?.find(g=>g.id===req.params.serverID)){res.render("404",{user:req.userInfos,currentURL:req.originalUrl});return null;} return guild; }
-router.get("/:serverID/features", CheckAuth, async (req,res)=>{ const guild=await guard(req,res); if(!guild)return; const settings=await getSettings(guild); const guildInfos=await utils.fetchGuild(guild.id,req.client,req.user.guilds); res.render("manager/features",{guild:guildInfos,user:req.userInfos,bot:req.client,features:FEATURES,settings,currentURL:req.originalUrl}); });
-router.post("/:serverID/features", CheckAuth, async (req,res)=>{ const guild=await guard(req,res); if(!guild)return; const settings=await getSettings(guild); if(!settings.features) settings.features=new Map(); for(const f of FEATURES) settings.features.set(f, req.body[f]==="on"); settings.markModified("features"); await settings.save(); res.redirect(303,`/manage/${guild.id}/features`); });
+router.get("/:serverID/features", StaffOnly, async (req,res)=>{ const guild=await guard(req,res); if(!guild)return; const settings=await getSettings(guild); const guildInfos=await utils.fetchGuild(guild.id,req.client,req.user.guilds); res.render("manager/features",{guild:guildInfos,user:req.userInfos,bot:req.client,features:FEATURES,settings,currentURL:req.originalUrl}); });
+router.post("/:serverID/features", StaffOnly, async (req,res)=>{ const guild=await guard(req,res); if(!guild)return; const settings=await getSettings(guild); if(!settings.features) settings.features=new Map(); for(const f of FEATURES) settings.features.set(f, req.body[f]==="on"); settings.markModified("features"); await settings.save(); res.redirect(303,`/manage/${guild.id}/features`); });
+
+// Ticket transcripts panel — Epiz Studio staff only, Epiz guild only
+router.get("/:serverID/tickets", StaffOnly, async (req,res)=>{ if(req.params.serverID!==EPIZ_GUILD_ID) return res.status(403).send("Epiz Studio only"); const guild=await guard(req,res); if(!guild)return; const tickets=await TicketTranscript.find({guildId:guild.id}).sort({createdAt:-1}).limit(200).lean(); const guildInfos=await utils.fetchGuild(guild.id,req.client,req.user.guilds); res.render("manager/tickets",{guild:guildInfos,user:req.userInfos,bot:req.client,tickets,currentURL:req.originalUrl}); });
+router.post("/:serverID/tickets/:id/toggle", StaffOnly, async (req,res)=>{ if(req.params.serverID!==EPIZ_GUILD_ID) return res.status(403).send("Epiz Studio only"); const t=await TicketTranscript.findOne({_id:req.params.id,guildId:req.params.serverID}); if(t){t.isPrivate=!t.isPrivate; await t.save();} res.redirect(303,`/manage/${req.params.serverID}/tickets`); });
+router.post("/:serverID/tickets/:id/delete", StaffOnly, async (req,res)=>{ if(req.params.serverID!==EPIZ_GUILD_ID) return res.status(403).send("Epiz Studio only"); await TicketTranscript.deleteOne({_id:req.params.id,guildId:req.params.serverID}); res.redirect(303,`/manage/${req.params.serverID}/tickets`); });
 module.exports = router;

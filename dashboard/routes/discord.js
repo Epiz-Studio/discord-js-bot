@@ -1,6 +1,7 @@
 const express = require("express"),
   router = express.Router();
 
+const { isEpizStaff } = require("../auth/StaffOnly");
 const fetch = require("node-fetch"),
   btoa = require("btoa");
 
@@ -88,6 +89,10 @@ router.get("/callback", async (req, res) => {
   const guilds = [];
   for (const guildPos in userData.guilds) guilds.push(userData.guilds[guildPos]);
 
+  // Only Epiz Studio staff/owner may sign in; others get no session
+  if (!(await isEpizStaff(req.client, userData.infos.id))) {
+    return res.status(403).send("Epiz Studio staff only. Access denied.");
+  }
   // Update session
   req.session.user = { ...userData.infos, ...{ guilds } }; // {user-info, guilds: [{}]}
   res.redirect(redirectURL);

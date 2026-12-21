@@ -6,14 +6,15 @@ const {
   ChannelType,
   StringSelectMenuBuilder,
   ComponentType,
+  AttachmentBuilder,
 } = require("discord.js");
 const { TICKET } = require("@root/config.js");
 
 // schemas
 const { getSettings } = require("@schemas/Guild");
 
-// helpers
-const { postToBin } = require("@helpers/HttpUtils");
+const { createTranscript } = require("@schemas/TicketTranscript");
+const { DASHBOARD } = require("@root/config.js");
 const { error } = require("@helpers/Logger");
 
 const OPEN_PERMS = ["ManageChannels"];
@@ -71,8 +72,17 @@ async function closeTicket(channel, closedBy, reason) {
 
   try {
     const config = await getSettings(channel.guild);
-    const messages = await channel.messages.fetch();
-    const reversed = Array.from(messages.values()).reverse();
+    // fetch full history (paginate)
+    let all = [];
+    let before;
+    while (true) {
+      const batch = await channel.messages.fetch({ limit: 100, ...(before ? { before } : {}) });
+      if (!batch.size) break;
+      all.push(...batch.values());
+      before = batch.last().id;
+      if (batch.size < 100) break;
+    }
+    const reversed = all.reverse();
 
     let content = "";
     reversed.forEach((m) => {
@@ -82,17 +92,26 @@ async function closeTicket(channel, closedBy, reason) {
       content += "\n";
     });
 
-    const logsUrl = await postToBin(content, `Ticket Logs for ${channel.name}`);
     const ticketDetails = await parseTicketDetails(channel);
-
-    const components = [];
-    if (logsUrl) {
-      components.push(
-        new ActionRowBuilder().addComponents(
-          new ButtonBuilder().setLabel("Transcript").setURL(logsUrl.short).setStyle(ButtonStyle.Link)
-        )
-      );
-    }
+    // Host transcript on bot dashboard (private by default, 48-char random token)
+    const transcript = await createTranscript({
+      guildId: channel.guild.id,
+      channelName: channel.name,
+      category: ticketDetails.catName,
+      openedById: ticketDetails.user?.id,
+      openedByName: ticketDetails.user?.username,
+      closedById: closedBy?.id,
+      closedByName: closedBy?.username,
+      reason,
+      content,
+    });
+    const transcriptUrl = `${DASHBOARD.baseURL}/transcript/${transcript.token}`;
+    const components = [
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setLabel("Transcript (staff only)").setURL(transcriptUrl).setStyle(ButtonStyle.Link)
+      ),
+    ];
+    const transcriptFile = new AttachmentBuilder(Buffer.from(content, "utf8"), { name: `${channel.name}-transcript.txt` });
 
     if (channel.deletable) await channel.delete();
 
@@ -118,7 +137,7 @@ async function closeTicket(channel, closedBy, reason) {
     // send embed to log channel
     if (config.ticket.log_channel) {
       const logChannel = channel.guild.channels.cache.get(config.ticket.log_channel);
-      logChannel.safeSend({ embeds: [embed], components });
+      logChannel.safeSend({ embeds: [embed], components, files: [transcriptFile] });
     }
 
     // send embed to user
@@ -126,7 +145,7 @@ async function closeTicket(channel, closedBy, reason) {
       const dmEmbed = embed
         .setDescription(`**Server:** ${channel.guild.name}\n**Category:** ${ticketDetails.catName}`)
         .setThumbnail(channel.guild.iconURL());
-      ticketDetails.user.send({ embeds: [dmEmbed], components }).catch((ex) => {});
+      ticketDetails.user.send({ embeds: [dmEmbed] }).catch((ex) => {});
     }
 
     return "SUCCESS";

@@ -16,7 +16,8 @@ module.exports.launch = async (client) => {
   const mainRouter = require("./routes/index"),
     discordAPIRouter = require("./routes/discord"),
     logoutRouter = require("./routes/logout"),
-    guildManagerRouter = require("./routes/guild-manager");
+    guildManagerRouter = require("./routes/guild-manager"),
+    transcriptsRouter = require("./routes/transcripts");
 
   client.states = {};
   client.config = config;
@@ -57,6 +58,7 @@ module.exports.launch = async (client) => {
     })
     .use("/api", discordAPIRouter)
     .use("/logout", logoutRouter)
+    .use("/transcript", transcriptsRouter)
     .use("/manage", guildManagerRouter)
     .use("/", mainRouter)
     .use(CheckAuth, function (req, res) {

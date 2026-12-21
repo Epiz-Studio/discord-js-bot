@@ -1,0 +1,15 @@
+<!DOCTYPE html><html><%- include('../includes/head') %>
+<body class="hold-transition skin-blue sidebar-mini"><div class="wrapper">
+<%- include('../includes/header') %><%- include('../includes/sidebar') %>
+<div class="content-wrapper"><section class="content-header"><h3>Epiz Studio Tickets</h3></section>
+<section class="content"><div class="box box-success"><div class="box-header with-border"><h3 class="box-title">Ticket transcripts (private by default)</h3></div>
+<div class="box-body">
+<% if (!tickets.length) { %><p>No ticket transcripts yet.</p><% } %>
+<% tickets.forEach(function(t){ %>
+<div class="form-group" style="border-bottom:1px solid #ddd;padding:10px 0">
+<strong><%= t.channelName %></strong> · <%= t.category || 'Default' %> · Opened by <%= t.openedByName || 'Unknown' %> · Closed by <%= t.closedByName || 'Unknown' %> · <%= t.isPrivate ? '🔒 Private' : '🌐 Public' %><br>
+<a href="/transcript/<%= t.token %>" target="_blank">View transcript</a>
+<form method="post" action="/manage/<%= guild.id %>/tickets/<%= t._id %>/toggle" style="display:inline"><button class="btn btn-warning btn-sm" type="submit">Make <%= t.isPrivate ? 'public' : 'private' %></button></form>
+<form method="post" action="/manage/<%= guild.id %>/tickets/<%= t._id %>/delete" style="display:inline" onsubmit="return confirm('Remove this ticket transcript permanently?')"><button class="btn btn-danger btn-sm" type="submit">Remove ticket</button></form>
+</div><% }) %>
+</div></div></section></div><%- include('../includes/footer') %></div></body></html>
