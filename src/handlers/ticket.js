@@ -13,7 +13,7 @@ const { TICKET } = require("@root/config.js");
 // schemas
 const { getSettings } = require("@schemas/Guild");
 
-const { createTranscript } = require("@schemas/TicketTranscript");
+const { createTranscript, Model: TicketTranscript } = require("@schemas/TicketTranscript");
 const { DASHBOARD } = require("@root/config.js");
 const { error } = require("@helpers/Logger");
 
@@ -145,7 +145,10 @@ async function closeTicket(channel, closedBy, reason) {
       const dmEmbed = embed
         .setDescription(`**Server:** ${channel.guild.name}\n**Category:** ${ticketDetails.catName}`)
         .setThumbnail(channel.guild.iconURL());
-      ticketDetails.user.send({ embeds: [dmEmbed] }).catch((ex) => {});
+      const dmRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setLabel("View transcript").setCustomId(`TRANSCRIPT_VIEW:${transcript.token}`).setStyle(ButtonStyle.Primary)
+      );
+      ticketDetails.user.send({ embeds: [dmEmbed], components: [dmRow] }).catch((ex) => {});
     }
 
     return "SUCCESS";
@@ -315,6 +318,33 @@ async function handleTicketClose(interaction) {
   }
 }
 
+
+async function handleTranscriptView(interaction) {
+  const token = interaction.customId.split(":")[1] || "";
+  const t = await TicketTranscript.findOne({ token }).lean().catch(() => null);
+  if (!t) return interaction.reply({ content: "Transcript not found or removed.", ephemeral: true }).catch(() => {});
+  let allowed = interaction.user.id === t.openedById;
+  if (!allowed) {
+    const owners = (process.env.OWNER_IDS || "").split(",").map(x=>x.trim()).filter(Boolean);
+    if (owners.includes(interaction.user.id)) allowed = true;
+    else {
+      const guild = interaction.client.guilds.cache.get(t.guildId) || await interaction.client.guilds.fetch(t.guildId).catch(()=>null);
+      const member = guild ? await guild.members.fetch(interaction.user.id).catch(()=>null) : null;
+      if (member && (guild.ownerId === interaction.user.id || member.permissions.has("Administrator") || member.permissions.has("ManageGuild"))) allowed = true;
+    }
+  }
+  if (!allowed) return interaction.reply({ content: "Only the ticket creator or Epiz Studio staff can view this transcript.", ephemeral: true }).catch(() => {});
+  const file = new AttachmentBuilder(Buffer.from(t.content, "utf8"), { name: `${t.channelName || "ticket"}-transcript.txt` });
+  try {
+    await interaction.user.send({ content: "Your Epiz Studio ticket transcript:", files: [file] });
+    return interaction.reply({ content: "Transcript sent to your DMs.", ephemeral: true }).catch(() => {});
+  } catch (e) {
+    // Closed DMs fallback: ephemeral attachment in current channel/DM
+    const file2 = new AttachmentBuilder(Buffer.from(t.content, "utf8"), { name: `${t.channelName || "ticket"}-transcript.txt` });
+    return interaction.reply({ content: "I couldn't DM you, so here is your transcript:", files: [file2], ephemeral: true }).catch(() => {});
+  }
+}
+
 module.exports = {
   getTicketChannels,
   getExistingTicketChannel,
@@ -323,4 +353,5 @@ module.exports = {
   closeAllTickets,
   handleTicketOpen,
   handleTicketClose,
+  handleTranscriptView,
 };

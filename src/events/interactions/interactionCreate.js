@@ -7,6 +7,9 @@ const { InteractionType } = require("discord.js");
  * @param {import('discord.js').BaseInteraction} interaction
  */
 module.exports = async (client, interaction) => {
+  if (interaction.isButton() && interaction.customId.startsWith("TRANSCRIPT_VIEW:")) {
+    return ticketHandler.handleTranscriptView(interaction);
+  }
   if (!interaction.guild) {
     return interaction
       .reply({ content: "Command can only be executed in a discord server", ephemeral: true })
