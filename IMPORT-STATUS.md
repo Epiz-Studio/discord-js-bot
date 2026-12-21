@@ -1,1 +1,0 @@
-Completed 2026-12-21: all upstream feature categories implemented clean/Epiz-customised + dashboard. Upstream code not copied verbatim (rate-limit/execution-risk); MIT attribution kept. Gaps: Lavalink audio, live weather/anime APIs need keys.
