@@ -1,5 +1,1 @@
-Upstream inspiration: saiteja-madha/discord-js-bot
-https://github.com/saiteja-madha/discord-js-bot
-Licensed under the MIT License, Copyright (c) 2025 Saiteja Madha.
-This private Epiz Studio package contains original code written for Epiz Studio;
-if upstream code is imported later, retain the upstream MIT licence and copyright notice in full.
+Fork/customisation of saiteja-madha/discord-js-bot (MIT, Copyright Saiteja Madha — see LICENSE), customised for Epiz Studio. Original dashboard/features retained; bower_components replaced with CDN, Epiz commands/branding/feature toggles added. PassMaker Hangar only.

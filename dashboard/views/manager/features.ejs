@@ -1,0 +1,12 @@
+<!DOCTYPE html><html><%- include('../includes/head') %>
+<body class="hold-transition skin-blue sidebar-mini"><div class="wrapper">
+<%- include('../includes/header') %><%- include('../includes/sidebar') %>
+<div class="content-wrapper"><section class="content-header"><h3>Epiz Studio Features</h3></section>
+<section class="content"><div class="box box-success"><div class="box-header with-border"><h3 class="box-title">Toggle features on/off</h3></div>
+<div class="box-body"><form method="post" action="/manage/<%= guild.id %>/features">
+<% features.forEach(function(f){ var on = !settings.features || settings.features.get(f) !== false; %>
+<div class="form-group"><label><input type="checkbox" name="<%= f %>" <%= on ? 'checked' : '' %>> <%= f %></label></div>
+<% }) %>
+<button class="btn btn-success" type="submit">Save features</button></form>
+<p style="margin-top:12px">Epiz Studio · <a href="https://epizmc.freedev.app">website</a> · <a href="https://epizstudio.tawk.help">help centre</a> · PassMaker Hangar only</p>
+</div></div></section></div><%- include('../includes/footer') %></div></body></html>
